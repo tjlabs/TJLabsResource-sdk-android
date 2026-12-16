@@ -1,23 +1,18 @@
-import com.android.build.gradle.internal.api.BaseVariantOutputImpl
-
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
     id("maven-publish")
-
 }
 
-val versionMajor = 1
-val versionMinor = 1
-val versionPatch = 25
+// SDK 버전은 3.MINOR.PATCH (jupiter-sdk-3.0 docs/versioning.md). 정식 배포는 3.1.0 부터.
+val resourceSdkVersion = "3.0.0"
 
-// 진단 배포용 publish 좌표 override.
-// 2026-10-06 전환 (TJ-609): Jupiter SDK 2.0.37 작업과 함께 Resource SDK 1.1.20 코드를
-// mavenLocal 에 **정식 좌표** (1.1.20) 로 발행해 Jupiter/VM 양쪽에서 참조. Jupiter 쪽
-// `resourceSdkVersion` 도 1.1.20 으로 올려 소비 좌표 일치시킴. 공식 1.1.20 tag 배포 후에는
-// 이 override 는 null 유지만으로 충분 (mavenLocal 우선 순위로 로컬 iterate 보장).
-val publishVersionOverride: String? = null
-
+val sdkGitHash: String = try {
+    val proc = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
+        .directory(rootDir).redirectErrorStream(true).start()
+    proc.waitFor()
+    proc.inputStream.bufferedReader().readText().trim().ifEmpty { "unknown" }
+} catch (_: Throwable) { "unknown" }
 
 android {
     namespace = "com.tjlabs.tjlabsresource_sdk_android"
@@ -25,52 +20,47 @@ android {
 
     defaultConfig {
         minSdk = 26
-        targetSdk = 34
+        buildConfigField("String", "TJLABS_RESOURCE_SDK_VERSION", "\"$resourceSdkVersion\"")
+        buildConfigField("String", "TJLABS_RESOURCE_SDK_GIT_HASH", "\"$sdkGitHash\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
 
-    libraryVariants.all {
-        outputs.all {
-            (this as BaseVariantOutputImpl).outputFileName = "app-release-resource.aar"
-        }
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
-        debug {
-            isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
-
         release {
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
         }
     }
+
+    // Jupiter SDK 3.0 과 같은 바이트코드 대상 (JVM 11).
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
     }
+
     kotlinOptions {
-        jvmTarget = "1.8"
+        jvmTarget = "11"
+    }
+
+    testOptions {
+        unitTests.all { it.useJUnitPlatform() }
+    }
+
+    publishing {
+        singleVariant("release") {
+            withSourcesJar()
+        }
     }
 }
 
 dependencies {
-    // Auth 1.0.27 : setServerURL(env) 도입. env 인자로 PROD/DEV 스위칭 가능.
-    api ("com.github.tjlabs:TJLabsAuth-sdk-android:1.0.28")
-    api ("androidx.security:security-crypto-ktx:1.1.0-alpha03") //auth 사용을 위해 같이 추가해야함
-    implementation(libs.retrofit)
-    implementation(libs.converter.gson)
-    implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.coroutines.android)
-    testImplementation(libs.junit)
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 afterEvaluate {
@@ -80,7 +70,7 @@ afterEvaluate {
                 from(components["release"])
                 groupId = "com.github.tjlabs"
                 artifactId = "TJLabsResource-sdk-android"
-                version = publishVersionOverride ?: "$versionMajor.$versionMinor.$versionPatch"
+                version = resourceSdkVersion
             }
         }
     }
